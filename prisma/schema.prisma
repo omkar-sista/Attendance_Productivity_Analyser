@@ -1,0 +1,31 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model Employee {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String   @unique
+  // Relation to attendance records
+  records   AttendanceRecord[]
+}
+
+model AttendanceRecord {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  date          DateTime
+  inTime        String?  // Storing as string "10:00" for simplicity, or could use DateTime
+  outTime       String?
+  workedHours   Float    @default(0.0)
+  isLeave       Boolean  @default(false)
+  dayType       String   // "Weekday", "Saturday", "Sunday"
+  
+  // Relation to Employee
+  employeeId    String   @db.ObjectId
+  employee      Employee @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, date]) // Prevent duplicate entries for same person on same day
+}
