@@ -30,8 +30,10 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files
+# Never commit .env files containing secrets!
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -40,4 +42,12 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# prisma
+# This is a custom output path, keeping it.
 /app/generated/prisma
+
+# IDE / Editor specific files
+.vscode/
+
+# Turbopack cache
+.turbo/
