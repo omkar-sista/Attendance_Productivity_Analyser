@@ -33,7 +33,6 @@ yarn-error.log*
 # env files
 # Never commit .env files containing secrets!
 .env*
-!.env.example
 
 # vercel
 .vercel
