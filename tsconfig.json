@@ -18,6 +18,8 @@
         "name": "next"
       }
     ],
+    // ADD THIS LINE
+    "baseUrl": ".", 
     "paths": {
       "@/*": ["./*"]
     }
