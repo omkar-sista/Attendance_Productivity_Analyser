@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
+import prisma from "@/lib/prisma"; // Use the shared Prisma instance
 import { endOfMonth, eachDayOfInterval, getDay } from "date-fns";
-
-const globalForPrisma = global as unknown as { prisma: PrismaClient };
-const prisma = globalForPrisma.prisma || new PrismaClient();
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -29,7 +25,7 @@ export async function GET(req: NextRequest) {
     else globalExpectedHours += 8.5;                     
   });
 
-  // 2. Fetch ALL Employees (Remove the 'where' filter that hid empty employees)
+  // 2. Fetch ALL Employees
   const employees = await prisma.employee.findMany({
     include: {
       records: {
@@ -50,9 +46,9 @@ export async function GET(req: NextRequest) {
     // "Allowed Leaves" Adjustment
     const leaveCosts = leaveRecords.map(r => {
       if (r.dayType === 'Saturday') return 4.0;
-      if (r.dayType === 'Sunday') return 0;
+      if (r.dayType === 'Sunday') return 0; // Sundays don't count against leave cost
       return 8.5; 
-    }).sort((a, b) => b - a);
+    }).sort((a, b) => b - a); // Process higher cost leaves first
 
     let deductibleHours = 0;
     const allowedCount = Math.min(leavesTaken, 2); 
@@ -64,8 +60,12 @@ export async function GET(req: NextRequest) {
     const personalExpected = Math.max(0, globalExpectedHours - deductibleHours);
 
     let productivity = 0;
+    // Avoid division by zero if all days in a month are leaves
     if (personalExpected > 0) {
       productivity = (totalWorked / personalExpected) * 100;
+    } else if (totalWorked === 0) {
+      // If target is 0 and they worked 0, consider it 100% productive (e.g., a short month with 2 leave days)
+      productivity = 100;
     }
 
     return {
@@ -79,9 +79,7 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  // --- CRITICAL CHECK: Does ANYONE have data? ---
-  // If the total number of records across ALL employees is 0, return empty.
-  // This triggers the "No Data" screen on the frontend.
+  // Check if ANYONE has data for this month
   const hasAnyRecords = summary.some(emp => emp.records.length > 0);
 
   if (!hasAnyRecords) {

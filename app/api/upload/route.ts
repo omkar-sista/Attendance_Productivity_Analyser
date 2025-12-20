@@ -1,17 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
+import prisma from "@/lib/prisma"; // Use the shared Prisma instance
 import * as xlsx from "xlsx";
 import { format, differenceInMinutes, getDay } from "date-fns";
 import { z } from "zod";
-
-// Instantiate Prisma Client with a generous transaction timeout.
-// Each BATCH must complete within this 60-second window.
-const prisma = new PrismaClient({
-  transactionOptions: {
-    maxWait: 15000, // 15 seconds
-    timeout: 60000, // 60 seconds
-  },
-});
 
 // Zod schema to validate the structure and types of each row from the Excel file.
 const attendanceRowSchema = z.object({
