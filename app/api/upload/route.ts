@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
     // --- BATCH PROCESSING ---
     // If there are any valid rows, process them in chunks.
     if (validRows.length > 0) {
-      const BATCH_SIZE = 500; // A sensible chunk size to avoid timeouts.
+      const BATCH_SIZE = 250; // A sensible chunk size to avoid timeouts.
       
       for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
         const batch = validRows.slice(i, i + BATCH_SIZE);
