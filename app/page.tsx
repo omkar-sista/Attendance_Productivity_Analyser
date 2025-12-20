@@ -3,6 +3,12 @@
 import React, { useState, useEffect } from "react";
 import { format } from "date-fns";
 
+// NEW: Define the shape of the API response for better type safety
+interface UploadResult {
+  message: string;
+  errors?: string[];
+}
+
 // Types definition
 interface AttendanceRecord {
   id: string;
@@ -28,7 +34,9 @@ export default function Home() {
   // --- STATE MANAGEMENT ---
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [message, setMessage] = useState("");
+
+  // CHANGED: "message" is now "uploadResult" to hold more detail
+  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
   
   // Dashboard State
   const [month, setMonth] = useState("2024-01");
@@ -55,7 +63,6 @@ export default function Home() {
       
       if (data.summary) {
         setStats(data.summary);
-        // Set the Global Baseline (e.g., 211.5)
         setGlobalTarget(data.expectedHours || 0); 
       } else {
         setStats([]);
@@ -73,33 +80,38 @@ export default function Home() {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       setFile(e.target.files[0]);
-      setMessage(""); // Clear error when user selects a file
+      // Clear previous upload results when a new file is selected
+      setUploadResult(null); 
     }
   };
 
+  // --- UPDATED UPLOAD HANDLER ---
   const handleUpload = async () => {
-    // 1. Validation Check
+    // 1. Validation Check now uses the new state
     if (!file) {
-      setMessage("❌ Please select a file first.");
+      setUploadResult({ message: "❌ Please select a file first." });
       return;
     }
 
     setUploading(true);
-    setMessage("");
+    setUploadResult(null);
 
     const formData = new FormData();
     formData.append("file", file);
 
     try {
       const response = await fetch("/api/upload", { method: "POST", body: formData });
-      if (response.ok) {
-        setMessage("✅ Upload Successful!");
-        fetchStats(); // Refresh data immediately
-      } else {
-        setMessage("❌ Upload Failed");
+      // The backend now sends a structured response { message, errors? }
+      const data: UploadResult = await response.json();
+
+      setUploadResult(data); // Store the entire result
+
+      // Refresh the dashboard only if the upload was successful and had no data errors
+      if (response.ok && (!data.errors || data.errors.length === 0)) {
+        fetchStats();
       }
     } catch (error) {
-      setMessage("❌ Error uploading file");
+      setUploadResult({ message: "❌ A client-side error occurred during upload." });
     } finally {
       setUploading(false);
     }
@@ -116,7 +128,6 @@ export default function Home() {
     return 8.5; 
   };
 
-  // Determine if there is ANY data at all for the current month
   const hasAnyData = stats.some((emp) => emp.records.length > 0);
 
   // --- RENDER ---
@@ -124,12 +135,11 @@ export default function Home() {
     <main className="min-h-screen bg-gray-50 p-4 md:p-6 font-sans">
       <div className="max-w-6xl mx-auto space-y-6 md:space-y-8">
         
-        {/* RESPONSIVE HEADER */}
+        {/* RESPONSIVE HEADER (No Changes Here) */}
         <header className="flex flex-col md:flex-row justify-between items-center bg-white p-6 rounded-xl shadow-sm gap-4">
           <h1 className="text-2xl md:text-3xl font-bold text-gray-800 text-center md:text-left">
             Kenmark Productivity Analyzer
           </h1>
-          
           <div className="flex items-center gap-4 w-full md:w-auto justify-center">
             <label className="font-medium text-black whitespace-nowrap">Select Month:</label>
             <input 
@@ -160,29 +170,44 @@ export default function Home() {
             </button>
           </div>
           
-          {/* Dynamic Message Color */}
-          {message && (
-            <p className={`mt-3 text-sm font-medium ${message.includes("❌") ? "text-red-600" : "text-green-600"}`}>
-              {message}
-            </p>
+          {/* --- NEW: STRUCTURED ERROR DISPLAY --- */}
+          {uploadResult && (
+            <div className="mt-4">
+              <p className={`text-sm font-medium ${
+                uploadResult.errors && uploadResult.errors.length > 0
+                  ? "text-orange-600" // Use orange for partial success
+                  : uploadResult.message.includes("❌")
+                  ? "text-red-600" // Use red for complete failure
+                  : "text-green-600" // Use green for complete success
+              }`}>
+                {uploadResult.message}
+              </p>
+              {/* If there are specific row-level errors, list them */}
+              {uploadResult.errors && uploadResult.errors.length > 0 && (
+                <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
+                  <h4 className="font-semibold text-red-800 mb-1">Validation Issues Found:</h4>
+                  <ul className="list-disc pl-5 space-y-1 text-sm text-red-700 max-h-40 overflow-y-auto">
+                    {uploadResult.errors.map((error, index) => (
+                      <li key={index}>{error}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        {/* LOADING STATE */}
+        {/* LOADING STATE & DASHBOARD (No Changes Below This Line) */}
         {loadingStats ? (
            <div className="text-center py-20">
              <p className="text-lg text-gray-500">Loading analysis...</p>
            </div>
         ) : hasAnyData ? (
           <>
-            {/* 1. DASHBOARD CARDS (Already responsive via Grid) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-blue-500">
                 <h3 className="text-gray-500 text-sm">Target Monthly Hours</h3>
-                {/* Shows Global Baseline (e.g. 211.5) */}
-                <p className="text-3xl font-bold text-gray-800">
-                  {globalTarget} hrs
-                </p>
+                <p className="text-3xl font-bold text-gray-800">{globalTarget} hrs</p>
               </div>
               <div className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-purple-500">
                 <h3 className="text-gray-500 text-sm">Employees Tracked</h3>
@@ -191,7 +216,6 @@ export default function Home() {
               <div className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-green-500">
                 <h3 className="text-gray-500 text-sm">Avg Productivity</h3>
                 <p className="text-3xl font-bold text-gray-800">
-                  {/* Only calculate avg for employees who actually have data to avoid NaN */}
                   {Math.round(
                     stats.filter(e => e.records.length > 0).reduce((acc, curr) => acc + curr.productivity, 0) / 
                     (stats.filter(e => e.records.length > 0).length || 1)
@@ -200,18 +224,13 @@ export default function Home() {
               </div>
             </div>
 
-            {/* 2. DATA TABLE (Responsive via overflow-x-auto) */}
             <div className="bg-white rounded-xl shadow-sm overflow-hidden">
               <div className="p-6 border-b">
-                <h2 className="text-xl font-semibold text-gray-800">
-                  Employee Performance Report
-                </h2>
-                <p className="text-sm text-gray-500">
-                  Click on a row to see daily details.
-                </p>
+                <h2 className="text-xl font-semibold text-gray-800">Employee Performance Report</h2>
+                <p className="text-sm text-gray-500">Click on a row to see daily details.</p>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[800px]">
+                <table className="w-full text-left border-collapse min-w-[800px]"> 
                   <thead className="bg-gray-50">
                     <tr>
                       <th className="p-4 text-sm font-medium text-gray-500">Employee Name</th>
@@ -225,10 +244,8 @@ export default function Home() {
                   <tbody>
                     {stats.map((emp) => {
                       const empHasData = emp.records.length > 0;
-                      
                       return (
                         <React.Fragment key={emp.id}>
-                          {/* Main Row */}
                           <tr
                             onClick={() => empHasData && toggleExpand(emp.id)}
                             className={`border-t transition-colors ${
@@ -237,26 +254,17 @@ export default function Home() {
                           >
                             <td className="p-4 font-medium text-gray-900">{emp.name}</td>
                             
-                            {/* If Employee Has Data: Show Real Stats */}
                             {empHasData ? (
                               <>
                                 <td className="p-4 text-gray-600">
                                   {emp.totalWorked} / <span className="text-gray-400">{emp.expectedHours}</span>
                                 </td>
                                 <td className="p-4">
-                                  <span
-                                    className={`px-2 py-1 rounded text-xs font-semibold 
-                                  ${
-                                    emp.leavesTaken > 2
-                                      ? "bg-red-100 text-red-700"
-                                      : "bg-green-100 text-green-700"
-                                  }`}
-                                  >
+                                  <span className={`px-2 py-1 rounded text-xs font-semibold ${emp.leavesTaken > 2 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>
                                     {emp.leavesTaken} / 2
                                   </span>
                                 </td>
                                 <td className="p-4">
-                                  {/* PROGRESS BAR 3-TIER LOGIC */}
                                   <div className="w-full bg-gray-200 rounded-full h-2.5 max-w-[100px]">
                                     <div
                                       className={`h-2.5 rounded-full ${
@@ -264,29 +272,19 @@ export default function Home() {
                                         emp.productivity >= 61 ? "bg-yellow-500" : 
                                         "bg-red-500"
                                       }`}
-                                      style={{
-                                        width: `${Math.min(emp.productivity, 100)}%`,
-                                      }}
+                                      style={{ width: `${Math.min(emp.productivity, 100)}%` }}
                                     ></div>
                                   </div>
-                                  <span className="text-xs text-gray-500 mt-1 block">
-                                    {emp.productivity}%
-                                  </span>
+                                  <span className="text-xs text-gray-500 mt-1 block">{emp.productivity}%</span>
                                 </td>
-                                
-                                {/* STATUS TEXT 3-TIER LOGIC */}
                                 <td className="p-4 text-black">
-                                  {emp.productivity >= 85 ? "✅ High" : 
-                                   emp.productivity >= 61 ? "⚖️ Medium" : 
-                                   "⚠️ Low"}
+                                  {emp.productivity >= 85 ? "✅ High" : emp.productivity >= 61 ? "⚖️ Medium" : "⚠️ Low"}
                                 </td>
-                                
                                 <td className="p-4 text-sm text-blue-600 font-medium">
                                   {expandedEmpId === emp.id ? "Hide Details" : "View Details"}
                                 </td>
                               </>
                             ) : (
-                              // If Employee Has NO Data: Show Dashes
                               <>
                                 <td className="p-4 text-gray-400">- / -</td>
                                 <td className="p-4 text-gray-400">-</td>
@@ -296,8 +294,7 @@ export default function Home() {
                               </>
                             )}
                           </tr>
-
-                          {/* Details Row */}
+                          
                           {empHasData && expandedEmpId === emp.id && (
                             <tr>
                               <td colSpan={6} className="p-0">
@@ -306,7 +303,7 @@ export default function Home() {
                                     📅 Daily Breakdown for {emp.name}
                                   </h4>
                                   <div className="overflow-x-auto">
-                                    <table className="w-full text-sm border bg-white rounded-lg overflow-hidden min-w-[600px]">
+                                    <table className="w-full text-sm border bg-white rounded-lg min-w-[600px]">
                                       <thead className="bg-gray-100 text-gray-600">
                                         <tr>
                                           <th className="p-3 text-left">Date</th>
@@ -320,42 +317,12 @@ export default function Home() {
                                       <tbody>
                                         {emp.records.map((rec) => (
                                           <tr key={rec.id} className="border-t hover:bg-gray-50">
-                                            <td className="p-3 text-gray-900">
-                                              {format(new Date(rec.date), "MMM dd, yyyy")}
-                                            </td>
-                                            <td className="p-3">
-                                              <span
-                                                className={`px-2 py-1 rounded text-xs ${
-                                                  rec.dayType === "Saturday"
-                                                    ? "bg-orange-100 text-orange-700"
-                                                    : "bg-gray-100 text-gray-700"
-                                                }`}
-                                              >
-                                                {rec.dayType}
-                                              </span>
-                                            </td>
-                                            <td className="p-3 text-gray-600">
-                                              {rec.inTime
-                                                ? `${rec.inTime} - ${rec.outTime}`
-                                                : "-"}
-                                            </td>
-                                            <td className="p-3 font-medium text-black">
-                                              {rec.workedHours} hrs
-                                            </td>
-                                            <td className="p-3 text-gray-500">
-                                              {getDailyTarget(rec.dayType)} hrs
-                                            </td>
-                                            <td className="p-3">
-                                              {rec.isLeave ? (
-                                                <span className="text-red-600 font-semibold bg-red-50 px-2 py-1 rounded">
-                                                  On Leave
-                                                </span>
-                                              ) : (
-                                                <span className="text-green-600 font-semibold bg-green-50 px-2 py-1 rounded">
-                                                  Present
-                                                </span>
-                                              )}
-                                            </td>
+                                            <td className="p-3 text-gray-900">{format(new Date(rec.date), "MMM dd, yyyy")}</td>
+                                            <td className="p-3"><span className={`px-2 py-1 rounded text-xs ${rec.dayType === "Saturday" ? "bg-orange-100 text-orange-700" : "bg-gray-100 text-gray-700"}`}>{rec.dayType}</span></td>
+                                            <td className="p-3 text-gray-600">{rec.inTime ? `${rec.inTime} - ${rec.outTime}` : "-"}</td>
+                                            <td className="p-3 font-medium text-black">{rec.workedHours} hrs</td>
+                                            <td className="p-3 text-gray-500">{getDailyTarget(rec.dayType)} hrs</td>
+                                            <td className="p-3">{rec.isLeave ? <span className="text-red-600 font-semibold bg-red-50 px-2 py-1 rounded">On Leave</span> : <span className="text-green-600 font-semibold bg-green-50 px-2 py-1 rounded">Present</span>}</td>
                                           </tr>
                                         ))}
                                       </tbody>
@@ -374,15 +341,9 @@ export default function Home() {
             </div>
           </>
         ) : (
-          /* EMPTY STATE - Only shows if NOBODY has data */
           <div className="text-center py-20 bg-white rounded-xl border border-dashed border-gray-300">
-            <h3 className="text-xl font-semibold text-gray-800 mb-2">
-              No Data Found for This Month
-            </h3>
-            <p className="text-gray-500">
-              Please upload an Excel sheet to analyze attendance for{" "}
-              <span className="font-bold text-black">{month}</span>.
-            </p>
+            <h3 className="text-xl font-semibold text-gray-800 mb-2">No Data Found for This Month</h3>
+            <p className="text-gray-500">Please upload an Excel sheet to analyze attendance for <span className="font-bold text-black">{month}</span>.</p>
           </div>
         )}
       </div>
