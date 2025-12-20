@@ -124,5 +124,5 @@ This project was engineered to be more than just a prototype. It's designed to h
 
 The `/samples` folder contains Excel files ready for testing.
 
-1.  **`sample-attendance-good.xlsx`**: A clean file with valid data. Use this to see the dashboard and all features working perfectly.
-2.  **`sample-attendance-bad.xlsx`**: A file with intentional errors (like text in a date column). Use this to see how the application gracefully catches the errors and reports them to you without crashing.
+1.  **`goodSample.xlsx`**: A clean file with valid data. Use this to see the dashboard and all features working perfectly.
+2.  **`error_test.xlsx`**: A file with intentional errors (like text in a date column). Use this to see how the application gracefully catches the errors and reports them to you without crashing.
