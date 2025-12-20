@@ -103,7 +103,6 @@ This project was engineered to be more than just a prototype. It's designed to h
 
 3.  **Set up your database:**
     -   Create a file named `.env` in the project root.
-    -   Copy the contents of `.env.example` into it.
     -   Add your MongoDB Atlas connection string to the `DATABASE_URL` variable.
 
 4.  **Sync the database schema with your code:**
