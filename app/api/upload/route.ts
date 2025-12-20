@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import prisma from "@/lib/prisma"; // Use the shared Prisma instance
+import prisma from "@/lib/prisma";
 import * as xlsx from "xlsx";
 import { format, differenceInMinutes, getDay } from "date-fns";
 import { z } from "zod";
 
-// Zod schema to validate the structure and types of each row from the Excel file.
 const attendanceRowSchema = z.object({
   "Employee Name": z.string().min(1, { message: "Employee Name cannot be empty." }),
   "Date": z.coerce.date(),
@@ -21,7 +20,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
     }
 
-    // Parse the uploaded Excel file
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
     const workbook = xlsx.read(buffer, { type: "buffer" });
@@ -36,15 +34,13 @@ export async function POST(req: NextRequest) {
     let errorCount = 0;
 
     // --- VALIDATION PASS ---
-    // First, loop through all rows to validate them and separate good from bad.
     for (let i = 0; i < jsonData.length; i++) {
       const row = jsonData[i] as any;
-      const rowIndex = i + 2; // For user-friendly error messages (1-based + header)
+      const rowIndex = i + 2;
       const validationResult = attendanceRowSchema.safeParse(row);
 
       if (!validationResult.success) {
         errorCount++;
-        // Collect detailed error messages, up to the defined limit.
         if (errors.length < ERROR_LIMIT) {
           validationResult.error.issues.forEach(issue => {
             errors.push(`Row ${rowIndex}: ${issue.message} (Field: ${issue.path.join(', ')})`);
@@ -55,49 +51,48 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // If the error limit was exceeded, add a summary message.
     if (errorCount > ERROR_LIMIT) {
       errors.push(`... and ${errorCount - ERROR_LIMIT} more errors.`);
     }
 
-    // --- BATCH PROCESSING ---
-    // If there are any valid rows, process them in chunks.
+    // --- MONGODB-COMPATIBLE BATCH PROCESSING ---
     if (validRows.length > 0) {
-      const BATCH_SIZE = 250; // A sensible chunk size to avoid timeouts.
+      const BATCH_SIZE = 250; 
       
       for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
         const batch = validRows.slice(i, i + BATCH_SIZE);
         
-        // Each batch runs in its own isolated transaction.
+        // Each batch runs in its own isolated transaction to prevent timeouts.
         await prisma.$transaction(async (tx) => {
           
-          // --- Pass 1: Handle all employees for this batch ---
-          const employeeNames = [...new Set(batch.map(row => row["Employee Name"]))];
-          await Promise.all(
-            employeeNames.map(name => tx.employee.upsert({
+          // --- Pass 1: Handle all employees for this batch using upsert ---
+          const employeeUpsertPromises = [...new Set(batch.map(row => row["Employee Name"]))].map(name => 
+            tx.employee.upsert({
               where: { name },
               update: {},
               create: { name },
-            }))
+            })
           );
+          await Promise.all(employeeUpsertPromises);
 
-          // Fetch all employees for this batch to create a quick lookup map of name -> id.
-          const employees = await tx.employee.findMany({ where: { name: { in: employeeNames } } });
+          // Fetch the employees we just ensured exist to get their IDs.
+          const employeeNames = batch.map(row => row["Employee Name"]);
+          const employees = await tx.employee.findMany({ 
+            where: { name: { in: employeeNames } },
+            select: { id: true, name: true }
+          });
           const employeeNameToIdMap = new Map(employees.map(e => [e.name, e.id]));
 
-          // --- Pass 2: Handle all attendance records for this batch ---
+          // --- Pass 2: Handle all attendance records for this batch using upsert ---
           const recordUpsertPromises = batch.map(row => {
             const empId = employeeNameToIdMap.get(row["Employee Name"]);
-            if (!empId) return null; // Safety check
+            if (!empId) return null;
 
-            // Calculate business logic (worked hours, leave status, etc.)
+            // Business logic calculation
             const { "Date": recordDate, "In-Time": inTimeStr, "Out-Time": outTimeStr } = row;
-            let workedHours = 0;
-            let isLeave = false;
+            let workedHours = 0, isLeave = false;
             const dayOfWeek = getDay(recordDate);
-            let dayType = "Weekday";
-            if (dayOfWeek === 0) dayType = "Sunday";
-            else if (dayOfWeek === 6) dayType = "Saturday";
+            let dayType = dayOfWeek === 0 ? "Sunday" : dayOfWeek === 6 ? "Saturday" : "Weekday";
 
             if (!inTimeStr || !outTimeStr) {
               if (dayType !== "Sunday") isLeave = true;
@@ -122,28 +117,23 @@ export async function POST(req: NextRequest) {
             });
           });
 
-          // Execute all record upserts for this batch in parallel.
           await Promise.all(recordUpsertPromises.filter(p => p !== null));
         });
       }
     }
 
-    // Formulate the final response message for the user.
     const processedCount = validRows.length;
     const totalCount = jsonData.length;
     let message = `Successfully processed ${processedCount} out of ${totalCount} records.`;
-    if (errorCount > 0) {
-      message += ` Found ${errorCount} total issues.`
-    }
+    if (errorCount > 0) message += ` Found ${errorCount} total issues.`;
 
     return NextResponse.json({ message, errors });
 
   } catch (error: any) {
     console.error("Upload Error:", error);
-    // Fallback for critical, unexpected errors (e.g., corrupt file format).
     return NextResponse.json({ 
         message: "A critical server error occurred.", 
-        errors: [error.message || "Could not process file. The file may be corrupt or in the wrong format."] 
+        errors: [error.message || "Could not process file."] 
     }, { status: 500 });
   }
 }
