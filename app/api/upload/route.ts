@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     const ERROR_LIMIT = 25;
     let errorCount = 0;
 
-    // --- VALIDATION PASS ---
+    // --- 1. VALIDATION PASS ---
     for (let i = 0; i < jsonData.length; i++) {
       const row = jsonData[i] as any;
       const rowIndex = i + 2;
@@ -55,69 +55,76 @@ export async function POST(req: NextRequest) {
       errors.push(`... and ${errorCount - ERROR_LIMIT} more errors.`);
     }
 
-    // --- MONGODB-COMPATIBLE BATCH PROCESSING ---
+    // --- 2. HYPER-OPTIMIZED DATA PROCESSING ---
     if (validRows.length > 0) {
-      const BATCH_SIZE = 250; 
-      
-      for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
-        const batch = validRows.slice(i, i + BATCH_SIZE);
+      // --- GLOBAL EMPLOYEE PASS (VERY FAST) ---
+      // Get all unique names and ensure they exist in the DB.
+      const employeeNames = [...new Set(validRows.map(row => row["Employee Name"]))];
+      await Promise.all(
+        employeeNames.map(name => prisma.employee.upsert({
+          where: { name },
+          update: {},
+          create: { name },
+        }))
+      );
+
+      // Fetch all employees ONCE to create a fast lookup map.
+      const employees = await prisma.employee.findMany({ 
+        where: { name: { in: employeeNames } },
+        select: { id: true, name: true }
+      });
+      const employeeNameToIdMap = new Map(employees.map(e => [e.name, e.id]));
+
+      // --- DATA PREPARATION (IN MEMORY - INSTANT) ---
+      const recordsToProcess = validRows.map(row => {
+        const empId = employeeNameToIdMap.get(row["Employee Name"]);
+        if (!empId) return null;
+
+        const { "Date": recordDate, "In-Time": inTimeStr, "Out-Time": outTimeStr } = row;
+        let workedHours = 0, isLeave = false;
+        const dayOfWeek = getDay(recordDate);
+        let dayType = dayOfWeek === 0 ? "Sunday" : dayOfWeek === 6 ? "Saturday" : "Weekday";
+
+        if (!inTimeStr || !outTimeStr) {
+          if (dayType !== "Sunday") isLeave = true;
+        } else {
+          const dateString = format(recordDate, "yyyy-MM-dd");
+          const actualIn = new Date(`${dateString}T${inTimeStr}:00`);
+          const actualOut = new Date(`${dateString}T${outTimeStr}:00`);
+          const policyStart = new Date(`${dateString}T10:00:00`);
+          let policyEnd = dayType === "Saturday" ? new Date(`${dateString}T14:00:00`) : new Date(`${dateString}T18:30:00`);
+          const effectiveIn = actualIn < policyStart ? policyStart : actualIn;
+          const effectiveOut = actualOut > policyEnd ? policyEnd : actualOut;
+          if (effectiveOut > effectiveIn) {
+            workedHours = Number((differenceInMinutes(effectiveOut, effectiveIn) / 60).toFixed(2));
+          }
+        }
+
+        return {
+          employeeId: empId, date: recordDate, inTime: inTimeStr || null,
+          outTime: outTimeStr || null, workedHours, isLeave, dayType,
+        };
+      }).filter((rec): rec is NonNullable<typeof rec> => rec !== null);
+
+      // --- BATCHED BULK UPSERT (DELETE + CREATE) ---
+      // This is the fastest way to handle "upserting" many records.
+      const BATCH_SIZE = 500; // Use a larger batch size for these fast operations.
+      for (let i = 0; i < recordsToProcess.length; i += BATCH_SIZE) {
+        const batch = recordsToProcess.slice(i, i + BATCH_SIZE);
         
-        // Each batch runs in its own isolated transaction to prevent timeouts.
-        await prisma.$transaction(async (tx) => {
-          
-          // --- Pass 1: Handle all employees for this batch using upsert ---
-          const employeeUpsertPromises = [...new Set(batch.map(row => row["Employee Name"]))].map(name => 
-            tx.employee.upsert({
-              where: { name },
-              update: {},
-              create: { name },
-            })
-          );
-          await Promise.all(employeeUpsertPromises);
+        // Delete existing records for this batch's employees and dates.
+        await prisma.attendanceRecord.deleteMany({
+          where: {
+            OR: batch.map(rec => ({
+              employeeId: rec.employeeId,
+              date: rec.date,
+            })),
+          },
+        });
 
-          // Fetch the employees we just ensured exist to get their IDs.
-          const employeeNames = batch.map(row => row["Employee Name"]);
-          const employees = await tx.employee.findMany({ 
-            where: { name: { in: employeeNames } },
-            select: { id: true, name: true }
-          });
-          const employeeNameToIdMap = new Map(employees.map(e => [e.name, e.id]));
-
-          // --- Pass 2: Handle all attendance records for this batch using upsert ---
-          const recordUpsertPromises = batch.map(row => {
-            const empId = employeeNameToIdMap.get(row["Employee Name"]);
-            if (!empId) return null;
-
-            // Business logic calculation
-            const { "Date": recordDate, "In-Time": inTimeStr, "Out-Time": outTimeStr } = row;
-            let workedHours = 0, isLeave = false;
-            const dayOfWeek = getDay(recordDate);
-            let dayType = dayOfWeek === 0 ? "Sunday" : dayOfWeek === 6 ? "Saturday" : "Weekday";
-
-            if (!inTimeStr || !outTimeStr) {
-              if (dayType !== "Sunday") isLeave = true;
-            } else {
-              const dateString = format(recordDate, "yyyy-MM-dd");
-              const actualIn = new Date(`${dateString}T${inTimeStr}:00`);
-              const actualOut = new Date(`${dateString}T${outTimeStr}:00`);
-              const policyStart = new Date(`${dateString}T10:00:00`);
-              let policyEnd = dayType === "Saturday" ? new Date(`${dateString}T14:00:00`) : new Date(`${dateString}T18:30:00`);
-              const effectiveIn = actualIn < policyStart ? policyStart : actualIn;
-              const effectiveOut = actualOut > policyEnd ? policyEnd : actualOut;
-              if (effectiveOut > effectiveIn) {
-                workedHours = Number((differenceInMinutes(effectiveOut, effectiveIn) / 60).toFixed(2));
-              }
-            }
-
-            // Return the upsert promise for this record.
-            return tx.attendanceRecord.upsert({
-              where: { employeeId_date: { employeeId: empId, date: recordDate } },
-              update: { inTime: inTimeStr || null, outTime: outTimeStr || null, workedHours, isLeave, dayType },
-              create: { employeeId: empId, date: recordDate, inTime: inTimeStr || null, outTime: outTimeStr || null, workedHours, isLeave, dayType },
-            });
-          });
-
-          await Promise.all(recordUpsertPromises.filter(p => p !== null));
+        // Bulk insert the new records for this batch.
+        await prisma.attendanceRecord.createMany({
+          data: batch,
         });
       }
     }
