@@ -3,10 +3,6 @@
 A full-stack web application that automatically analyzes employee attendance, leave balances, and productivity from a simple Excel sheet.
 
 This project was built as a technical assignment for NMIMS, using a modern stack including Next.js, Prisma, and MongoDB, and is deployed on Vercel.
-
-[![Live Demo](https://img.shields.io/badge/View-Live_Demo-blue?style=for-the-badge&logo=vercel)](https://attendance-productivity-analyser-gqmprzu5s.vercel.app)
-[![Repository](https://img.shields.io/badge/View-Code-black?style=for-the-badge&logo=github)](https://github.com/omkar-sista/Attendance_Productivity_Analyser)
-
 ---
 
 ## Live Demo
