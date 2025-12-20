@@ -3,6 +3,7 @@
 A full-stack web application that automatically analyzes employee attendance, leave balances, and productivity from a simple Excel sheet.
 
 This project was built as a technical assignment for NMIMS, using a modern stack including Next.js, Prisma, and MongoDB, and is deployed on Vercel.
+
 ---
 
 ## Live Demo
